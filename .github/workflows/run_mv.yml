@@ -1,4 +1,4 @@
-name: Hunyuan3D-2mv 20x 3-View Parallel Factory
+name: Hunyuan3D-2mv 18x Fast BF16 3-View Factory
 
 on:
   workflow_dispatch:
@@ -6,21 +6,19 @@ on:
 jobs:
   generate-3d-mv:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 18
       matrix:
         asset:
           - veh_swift
-          - veh_activa
           - veh_jupiter
           - veh_pulsar
           - veh_bullet
           - veh_bolero
           - veh_nexon
           - npc_man_kurta
-          - npc_young_man
           - npc_child_boy
           - npc_child_girl
           - npc_teen_boy
@@ -33,9 +31,9 @@ jobs:
           - prop_street_lamp
           - prop_deepstambh
     steps:
-      - name: Add 8GB swap safety buffer
+      - name: Add 4GB emergency swap buffer
         run: |
-          sudo fallocate -l 8G /mnt/swapfile || sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=8192
+          sudo fallocate -l 4G /mnt/swapfile || sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=4096
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
@@ -47,7 +45,6 @@ jobs:
         run: |
           curl -fsSL "https://github.com/mahabharattells/panchavati-3d-factory/releases/download/v24-refs/Panchavati_20_Assets_3View_Pack.zip" -o /tmp/refbundle.zip
           unzip -q /tmp/refbundle.zip "manifest.json" "inputs_mv/${{ matrix.asset }}/*" -d /tmp/refs
-          ls -la "/tmp/refs/inputs_mv/${{ matrix.asset }}"
       - name: Install CPU PyTorch & Hunyuan3D-2
         run: |
           git clone --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2.git /tmp/Hunyuan3D-2
@@ -55,12 +52,12 @@ jobs:
           pip install --no-cache-dir "transformers==4.46.3" "diffusers==0.31.0" "huggingface-hub==0.36.2" \
             accelerate einops omegaconf safetensors trimesh pygltflib pillow numpy scipy scikit-image tqdm timm pymeshlab pyyaml opencv-python-headless imageio
           pip install --no-cache-dir --no-deps -e /tmp/Hunyuan3D-2
-      - name: Generate 3-View 3D GLB (Hunyuan3D-2mv-turbo)
+      - name: Generate 3-View 3D GLB (Fast BF16 5-Step Turbo)
         env:
           ASSET: ${{ matrix.asset }}
         run: |
           python3 - << 'PY'
-          import json, os, sys, time, torch
+          import gc, json, os, sys, time, torch
           from PIL import Image
           sys.path.insert(0, '/tmp/Hunyuan3D-2')
           from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
@@ -69,10 +66,7 @@ jobs:
           with open('/tmp/refs/manifest.json') as f:
               info = json.load(f)[asset]
 
-          images = {}
-          for v in info['views']:
-              p = f'/tmp/refs/inputs_mv/{asset}/{v}.png'
-              images[v] = Image.open(p).convert('RGBA')
+          images = {v: Image.open(f'/tmp/refs/inputs_mv/{asset}/{v}.png').convert('RGBA') for v in info['views']}
           print(f"[{asset}] Loaded 3 views: {list(images.keys())}", flush=True)
 
           torch.set_num_threads(os.cpu_count() or 4)
@@ -83,17 +77,33 @@ jobs:
               use_safetensors=True,
               device='cpu'
           )
+          gc.collect()
           print(f"[{asset}] Pipeline loaded in {time.time()-t0:.1f}s", flush=True)
 
           t1 = time.time()
-          mesh = pipe(
-              image=images,
-              num_inference_steps=6,
-              octree_resolution=256,
-              num_chunks=8000,
-              generator=torch.manual_seed(42),
-              output_type='trimesh'
-          )[0]
+          try:
+              with torch.inference_mode(), torch.amp.autocast('cpu', dtype=torch.bfloat16):
+                  mesh = pipe(
+                      image=images,
+                      num_inference_steps=5,
+                      octree_resolution=224,
+                      num_chunks=4000,
+                      generator=torch.manual_seed(42),
+                      output_type='trimesh'
+                  )[0]
+          except Exception as e:
+              print(f"[{asset}] bf16 autocast fallback ({e}), running fp32 5-step...", flush=True)
+              gc.collect()
+              with torch.inference_mode():
+                  mesh = pipe(
+                      image=images,
+                      num_inference_steps=5,
+                      octree_resolution=224,
+                      num_chunks=4000,
+                      generator=torch.manual_seed(42),
+                      output_type='trimesh'
+                  )[0]
+
           os.makedirs('/tmp/out', exist_ok=True)
           out_path = f'/tmp/out/{asset}_mv.glb'
           mesh.export(out_path)
