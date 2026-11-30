@@ -16,7 +16,7 @@ def sh(cmd, check=True):
 
 # 1. Fetch 60 clean 3-view studio PNGs
 if not os.path.exists(os.path.join(REFS_DIR, "manifest.json")):
-    sh('curl -fsSL "https://github.com/mahabharattells/panchavati-3d-factory/releases/download/v24-refs/Panchavati_20_Assets_3View_Pack.zip" -o /tmp/refs.zip')
+    sh('curl -fsSL "https://github.com/mahabharattells/panchavati-3d-factory/releases/download/v25-refs/Panchavati_37_AllAssets_3View_Pack.zip" -o /tmp/refs.zip')
     sh(f"unzip -qo /tmp/refs.zip -d {REFS_DIR}")
 
 # 2. Clone Hunyuan3D-2 and install exact compatible packages
@@ -120,7 +120,7 @@ for idx, asset in enumerate(ASSETS, 1):
     torch.cuda.empty_cache()
 
 # Pack all 20 photorealistic GLBs into a single zip in /kaggle/working
-zip_path = os.path.join(WORK, "Panchavati_v25_All20_Photoreal_GLBs.zip")
+zip_path = os.path.join(WORK, "Panchavati_v25_All37_Photoreal_GLBs.zip")
 with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
     for asset in ASSETS:
         p = os.path.join(OUT_DIR, f"{asset}.glb")
