@@ -1,0 +1,114 @@
+name: Hunyuan3D-2 20x Parallel Factory
+
+on:
+  workflow_dispatch:
+
+jobs:
+  generate-3d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        asset:
+          - veh_swift
+          - veh_activa
+          - veh_jupiter
+          - veh_pulsar
+          - veh_bullet
+          - veh_bolero
+          - veh_nexon
+          - npc_man_kurta
+          - npc_young_man
+          - npc_child_boy
+          - npc_child_girl
+          - npc_teen_boy
+          - npc_teen_girl
+          - npc_grandpa
+          - npc_grandma
+          - prop_banyan_tree
+          - prop_flower_stall
+          - prop_chai_tapri
+          - prop_street_lamp
+          - prop_deepstambh
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Auto-fetch studio reference pack
+        run: |
+          curl -sL "https://drive.google.com/uc?export=download&id=1JLwuerakJSDPHJKqdDl91mexRBLAslbG" -o /tmp/refbundle
+          unzip -q /tmp/refbundle "inputs/${{ matrix.asset }}.jpg"
+      - name: Install CPU PyTorch & Hunyuan3D-2
+        run: |
+          git clone --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2.git /tmp/Hunyuan3D-2
+          pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install --no-cache-dir "transformers==4.46.3" "diffusers==0.31.0" "huggingface-hub==0.36.2" \
+            accelerate einops omegaconf safetensors trimesh pygltflib pillow numpy scipy scikit-image tqdm timm
+          pip install --no-cache-dir --no-deps -e /tmp/Hunyuan3D-2
+      - name: Generate 3D GLB on 4-vCPU / 16GB Runner
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          python3 - << 'PY'
+          import os, sys, time, torch
+          import numpy as np
+          from collections import deque
+          from PIL import Image
+          sys.path.insert(0, '/tmp/Hunyuan3D-2')
+          from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
+
+          def cutout(path):
+              im = Image.open(path).convert('RGBA')
+              im.thumbnail((512, 512), Image.LANCZOS)
+              arr = np.array(im)
+              rgb = arr[:, :, :3].astype(np.int16)
+              h, w = rgb.shape[:2]
+              is_w = (rgb[:,:,0] > 235) & (rgb[:,:,1] > 235) & (rgb[:,:,2] > 235)
+              bg = np.zeros((h, w), dtype=bool)
+              q = deque()
+              for x in range(w):
+                  if is_w[0, x]: bg[0, x] = True; q.append((0, x))
+                  if is_w[h-1, x]: bg[h-1, x] = True; q.append((h-1, x))
+              for y in range(h):
+                  if is_w[y, 0]: bg[y, 0] = True; q.append((y, 0))
+                  if is_w[y, w-1]: bg[y, w-1] = True; q.append((y, w-1))
+              while q:
+                  cy, cx = q.popleft()
+                  for dy, dx in ((-1,0),(1,0),(0,-1),(0,1)):
+                      ny, nx = cy+dy, cx+dx
+                      if 0 <= ny < h and 0 <= nx < w and not bg[ny, nx] and is_w[ny, nx]:
+                          bg[ny, nx] = True
+                          q.append((ny, nx))
+              arr[bg, 3] = 0
+              return Image.fromarray(arr)
+
+          torch.set_num_threads(os.cpu_count() or 4)
+          t0 = time.time()
+          pipe = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
+              'tencent/Hunyuan3D-2mini',
+              subfolder='hunyuan3d-dit-v2-mini',
+              use_safetensors=True,
+              device='cpu',
+          )
+          name = os.environ['ASSET']
+          os.makedirs('outputs', exist_ok=True)
+          img = cutout(f'inputs/{name}.jpg')
+          with torch.inference_mode():
+              mesh = pipe(
+                  image=img,
+                  num_inference_steps=20,
+                  octree_resolution=200,
+                  num_chunks=2500,
+                  generator=torch.manual_seed(1234),
+                  output_type='trimesh',
+              )[0]
+          out = f'outputs/{name}_shape.glb'
+          mesh.export(out)
+          print(f'SAVED {out} ({os.path.getsize(out)/1024:.1f} KB) in {time.time()-t0:.1f}s', flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: outputs/*.glb
