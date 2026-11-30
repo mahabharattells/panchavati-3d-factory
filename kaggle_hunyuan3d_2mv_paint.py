@@ -1,6 +1,7 @@
 import gc, json, os, subprocess, sys, time, zipfile
 
-WORK = "/kaggle/working"
+WORK = "/kaggle/working" if os.path.exists("/kaggle/working") else "/content"
+DRIVE_DIR = os.environ.get("PANCHAVATI_DRIVE_OUT", "")
 OUT_DIR = os.path.join(WORK, "v25_photoreal_glbs")
 REPO_DIR = "/tmp/Hunyuan3D-2"
 REFS_DIR = "/tmp/refs"
@@ -115,6 +116,9 @@ for idx, asset in enumerate(ASSETS, 1):
             print(f"  [WARN] Paint failed for {asset} ({pe}); saving clean untextured shape.", flush=True)
 
     mesh.export(out_glb)
+    if DRIVE_DIR:
+        os.makedirs(DRIVE_DIR, exist_ok=True)
+        import shutil; shutil.copy2(out_glb, os.path.join(DRIVE_DIR, f"{asset}.glb"))
     print(f"  SAVED {out_glb} ({os.path.getsize(out_glb)/1024:.1f} KB)", flush=True)
     gc.collect()
     torch.cuda.empty_cache()
@@ -126,4 +130,7 @@ with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         p = os.path.join(OUT_DIR, f"{asset}.glb")
         if os.path.exists(p):
             zf.write(p, f"{asset}.glb")
+if DRIVE_DIR:
+    os.makedirs(DRIVE_DIR, exist_ok=True)
+    import shutil; shutil.copy2(zip_path, os.path.join(DRIVE_DIR, os.path.basename(zip_path)))
 print(f"\nALL DONE! Packed {zip_path} ({os.path.getsize(zip_path)/1024/1024:.2f} MB)", flush=True)
