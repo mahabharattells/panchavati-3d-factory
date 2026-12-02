@@ -6,7 +6,7 @@ on:
       batch:
         description: "Which batch to run: smoke | batch1 | batch2 | all"
         required: true
-        default: "smoke"
+        default: "all"
         type: choice
         options:
           - smoke
@@ -24,9 +24,11 @@ jobs:
       assets: ${{ steps.set_matrix.outputs.assets }}
     steps:
       - id: set_matrix
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - << 'PY'
-          import json, os
+          import json, os, subprocess
           batch = "${{ github.event.inputs.batch }}"
           all_assets = [
             "veh_swift", "veh_activa", "veh_jupiter", "veh_pulsar", "veh_bullet",
@@ -40,21 +42,28 @@ jobs:
             "murti_shivling_v17", "murti_nandi_v20", "murti_naroshankar_bell_v20",
             "murti_kalaram_sita", "murti_goraram_ram"
           ]
+          res = subprocess.run(
+              ["gh", "release", "view", "v25-painted-glbs", "-R", "mahabharattells/panchavati-3d-factory", "--json", "assets", "--jq", ".assets[].name"],
+              capture_output=True, text=True
+          )
+          done = {x.strip().replace(".glb", "") for x in res.stdout.splitlines() if x.strip()}
           if batch == "smoke":
-              chosen = ["veh_swift"]
+              pool = ["veh_swift"]
           elif batch == "batch1":
-              chosen = all_assets[:19]
+              pool = all_assets[:19]
           elif batch == "batch2":
-              chosen = all_assets[19:]
+              pool = all_assets[19:]
           else:
-              chosen = all_assets
+              pool = all_assets
+          chosen = [a for a in pool if a not in done]
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"assets={json.dumps(chosen)}\n")
-          print("Selected:", len(chosen), chosen)
+          print("Selected remaining:", len(chosen), chosen)
           PY
 
   paint-cpu:
     needs: plan
+    if: ${{ needs.plan.outputs.assets != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
