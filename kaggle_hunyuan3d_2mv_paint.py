@@ -30,7 +30,7 @@ if os.path.exists("/tmp/completed_10.zip"):
 if not os.path.exists(REPO_DIR):
     sh(f"git clone --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2.git {REPO_DIR}")
 
-sh('pip install -q pybind11 ninja "transformers==4.46.3" "diffusers==0.31.0" "huggingface-hub==0.36.2" accelerate einops omegaconf safetensors trimesh pygltflib pymeshlab timm opencv-python-headless imageio pyyaml')
+sh('pip install -q pybind11 ninja xatlas rembg onnxruntime kornia "transformers==4.46.3" "diffusers==0.31.0" "huggingface-hub==0.36.2" accelerate einops omegaconf safetensors trimesh pygltflib pymeshlab timm opencv-python-headless imageio pyyaml')
 sh(f"pip install -q --no-deps -e {REPO_DIR}")
 
 # 3. Compile Hunyuan3D-Paint CUDA rasterizer & differentiable renderer (strictly required for native PBR textures!)
