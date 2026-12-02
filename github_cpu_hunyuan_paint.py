@@ -169,7 +169,9 @@ if not (os.path.exists(shape_path) and os.path.getsize(shape_path) > 50_000):
         subfolder="hunyuan3d-dit-v2-mv-turbo",
         use_safetensors=True,
         device="cpu",
+        dtype=torch.float32,
     )
+    pipe_shape.to(dtype=torch.float32)
     views = {
         v: Image.open(os.path.join(REFS_DIR, f"inputs_mv/{ASSET}/{v}.png")).convert("RGBA")
         for v in info["views"]
