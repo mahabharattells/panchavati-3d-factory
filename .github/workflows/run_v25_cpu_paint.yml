@@ -83,7 +83,7 @@ jobs:
           pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install --no-cache-dir pybind11 ninja xatlas rembg onnxruntime kornia \
             "transformers==4.46.3" "diffusers==0.31.0" "huggingface-hub==0.36.2" \
-            accelerate einops omegaconf safetensors trimesh pygltflib pillow numpy scipy \
+            accelerate einops omegaconf safetensors trimesh fast-simplification pygltflib pillow numpy scipy \
             scikit-image tqdm timm pymeshlab pyyaml opencv-python-headless imageio
           pip install --no-cache-dir --no-deps -e /tmp/Hunyuan3D-2
 
