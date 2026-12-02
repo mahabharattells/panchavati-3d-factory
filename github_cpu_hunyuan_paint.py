@@ -174,8 +174,8 @@ if not (os.path.exists(shape_path) and os.path.getsize(shape_path) > 50_000):
     with torch.inference_mode(), torch.amp.autocast("cpu", dtype=torch.bfloat16):
         mesh = pipe_shape(
             image=views,
-            num_inference_steps=10,
-            octree_resolution=320,
+            num_inference_steps=8,
+            octree_resolution=256,
             num_chunks=8000,
             generator=torch.manual_seed(42),
             output_type="trimesh",
