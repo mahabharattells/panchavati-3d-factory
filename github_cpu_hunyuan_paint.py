@@ -156,12 +156,7 @@ shape_path = os.path.join(SHAPES_DIR, f"{ASSET}.glb")
 # PHASE 1: Generate 24k-tri 3-view shape if not already pre-built from Colab
 if not (os.path.exists(shape_path) and os.path.getsize(shape_path) > 50_000):
     print(f"\n=== [{ASSET}] PHASE 1: Generating 24k-tri 3-view shape on CPU ===", flush=True)
-    from hy3dgen.shapegen import (
-        Hunyuan3DDiTFlowMatchingPipeline,
-        FaceReducer,
-        FloaterRemover,
-        DegenerateFaceRemover,
-    )
+    from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
 
     t0 = time.time()
     pipe_shape = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
@@ -185,10 +180,17 @@ if not (os.path.exists(shape_path) and os.path.getsize(shape_path) > 50_000):
             generator=torch.manual_seed(42),
             output_type="trimesh",
         )[0]
-    mesh = FloaterRemover()(mesh)
-    mesh = DegenerateFaceRemover()(mesh)
+    # Pure trimesh postprocessing (avoids headless Ubuntu pymeshlab PLY plugin bug)
+    parts = mesh.split(only_watertight=False)
+    if len(parts) > 1:
+        mesh = max(parts, key=lambda m: len(m.faces))
+    mesh.update_faces(mesh.nondegenerate_faces())
+    mesh.remove_unreferenced_vertices()
     if len(mesh.faces) > 24000:
-        mesh = FaceReducer()(mesh, max_facenum=24000)
+        try:
+            mesh = mesh.simplify_quadric_decimation(face_count=24000)
+        except Exception as e:
+            print(f"[WARN] simplify_quadric_decimation fallback ({e}), using raw", flush=True)
     mesh.export(shape_path)
     print(f"[{ASSET}] Shape ready: {len(mesh.faces)} faces in {time.time()-t0:.1f}s", flush=True)
     del pipe_shape, mesh
