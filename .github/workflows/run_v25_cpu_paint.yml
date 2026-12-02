@@ -1,0 +1,101 @@
+name: Panchavati v25 CPU-Reengineered Hunyuan3D-Paint Factory
+
+on:
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: "Which batch to run: smoke | batch1 | batch2 | all"
+        required: true
+        default: "smoke"
+        type: choice
+        options:
+          - smoke
+          - batch1
+          - batch2
+          - all
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      assets: ${{ steps.set_matrix.outputs.assets }}
+    steps:
+      - id: set_matrix
+        run: |
+          python3 - << 'PY'
+          import json, os
+          batch = "${{ github.event.inputs.batch }}"
+          all_assets = [
+            "veh_swift", "veh_activa", "veh_jupiter", "veh_pulsar", "veh_bullet",
+            "veh_bolero", "veh_nexon", "npc_man_kurta", "npc_young_man",
+            "npc_child_boy", "npc_child_girl", "npc_teen_boy", "npc_teen_girl",
+            "npc_grandpa", "npc_grandma", "prop_banyan_tree", "prop_flower_stall",
+            "prop_chai_tapri", "prop_street_lamp", "prop_deepstambh", "alto",
+            "auto_rickshaw", "splendor", "indian_hero", "npc_elder", "npc_woman",
+            "murti_kalaram_v17", "murti_marble_v17", "murti_laxman_v20",
+            "murti_hanuman_v17", "murti_ganesha_v20", "murti_vishnu_v20",
+            "murti_shivling_v17", "murti_nandi_v20", "murti_naroshankar_bell_v20",
+            "murti_kalaram_sita", "murti_goraram_ram"
+          ]
+          if batch == "smoke":
+              chosen = ["veh_swift"]
+          elif batch == "batch1":
+              chosen = all_assets[:19]
+          elif batch == "batch2":
+              chosen = all_assets[19:]
+          else:
+              chosen = all_assets
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"assets={json.dumps(chosen)}\n")
+          print("Selected:", len(chosen), chosen)
+          PY
+
+  paint-cpu:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        asset: ${{ fromJson(needs.plan.outputs.assets) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Add 8GB swap buffer
+        run: |
+          sudo fallocate -l 8G /mnt/swapfile || sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=8192
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install CPU PyTorch & Hunyuan3D-2 + Paint deps
+        run: |
+          git clone --depth 1 https://github.com/Tencent-Hunyuan/Hunyuan3D-2.git /tmp/Hunyuan3D-2
+          pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install --no-cache-dir pybind11 ninja xatlas rembg onnxruntime kornia \
+            "transformers==4.46.3" "diffusers==0.31.0" "huggingface-hub==0.36.2" \
+            accelerate einops omegaconf safetensors trimesh pygltflib pillow numpy scipy \
+            scikit-image tqdm timm pymeshlab pyyaml opencv-python-headless imageio
+          pip install --no-cache-dir --no-deps -e /tmp/Hunyuan3D-2
+
+      - name: Run CPU-Reengineered Hunyuan3D-2mv + Hunyuan3D-Paint
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          python3 github_cpu_hunyuan_paint.py
+
+      - name: Upload native-painted GLB to v25-painted-glbs release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          gh release upload v25-painted-glbs "/tmp/out_glbs/${ASSET}.glb" --clobber
