@@ -1,0 +1,84 @@
+name: Gold Threads 3D V11 — Unzip & Live-Record 1080p MP4 (API v11.0)
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_file:
+        description: "Path to uploaded V11 ZIP in repo"
+        required: true
+        default: "gold_threads_v11_10round_github_1080p_mp4.zip"
+        type: string
+      resolution:
+        description: "Output 9:16 Resolution"
+        required: true
+        default: "1080x1920"
+        type: choice
+        options:
+          - 1080x1920
+          - 720x1280
+      fps:
+        description: "Frame Rate"
+        required: true
+        default: "30"
+        type: choice
+        options:
+          - "30"
+          - "24"
+      captions:
+        description: "Burn-in Viral 2-4 Word Captions"
+        required: true
+        default: true
+        type: boolean
+
+jobs:
+  unzip-and-record-mp4:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip V11 Studio Pack
+        run: |
+          mkdir -p v11_work
+          unzip -q "${{ inputs.zip_file }}" -d v11_work
+          ls -la v11_work v11_work/app/glb
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Playwright & Chromium
+        working-directory: v11_work
+        run: |
+          npm install
+          npx playwright install chromium
+
+      - name: Live-Record V11 10-Round 3D Film (1-Pass Real-Time)
+        working-directory: v11_work
+        run: |
+          W=$(echo "${{ inputs.resolution }}" | cut -dx -f1)
+          H=$(echo "${{ inputs.resolution }}" | cut -dx -f2)
+          node api/v11/live_record.mjs \
+            --width=$W \
+            --height=$H \
+            --fps=${{ inputs.fps }} \
+            --captions=${{ inputs.captions }} \
+            --out=raw_v11_1080p.webm
+
+      - name: Fast Mux Broadcast 1080p H.264 + AAC MP4
+        working-directory: v11_work
+        run: |
+          ffmpeg -y \
+            -i raw_v11_1080p.webm \
+            -i app/audio/v8_mix.m4a \
+            -map 0:v:0 -map 1:a:0 \
+            -c:v libx264 -preset fast -crf 17 -r ${{ inputs.fps }} -pix_fmt yuv420p \
+            -c:a copy -movflags +faststart -shortest \
+            gold_threads_v11_${{ inputs.resolution }}_${{ inputs.fps }}fps.mp4
+
+      - name: Upload Finished 1080p MP4 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gold-threads-v11-1080p-mp4
+          path: v11_work/gold_threads_v11_*.mp4
