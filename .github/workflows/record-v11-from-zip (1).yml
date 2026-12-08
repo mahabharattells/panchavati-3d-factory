@@ -1,0 +1,169 @@
+name: Gold Threads 3D V11 — Smooth 30fps 1080p MP4 (16-Shard Fast Render)
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_file:
+        description: "Path to uploaded V11 ZIP in repo"
+        required: true
+        default: "gold_threads_v11_10round_github_1080p_mp4.zip"
+        type: string
+      resolution:
+        description: "Output 9:16 Resolution"
+        required: true
+        default: "1080x1920"
+        type: choice
+        options:
+          - 1080x1920
+          - 720x1280
+      fps:
+        description: "Frame Rate"
+        required: true
+        default: "30"
+        type: choice
+        options:
+          - "30"
+          - "24"
+      captions:
+        description: "Burn-in Viral 2-4 Word Captions"
+        required: true
+        default: true
+        type: boolean
+
+jobs:
+  render-shards:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip V11 Studio Pack
+        run: |
+          mkdir -p v11_work
+          unzip -q "${{ inputs.zip_file }}" -d v11_work
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Playwright & Chromium
+        working-directory: v11_work
+        run: |
+          npm install
+          npx playwright install chromium
+
+      - name: Render Smooth Deterministic Shard ${{ matrix.shard }}/16
+        working-directory: v11_work
+        run: |
+          cat << 'EOF' > shard_capture.mjs
+          import fs from "node:fs";
+          import path from "node:path";
+          import http from "node:http";
+          import { chromium } from "playwright";
+
+          const SHARD = Number(process.env.SHARD);
+          const TOTAL_SHARDS = 16;
+          const [WIDTH, HEIGHT] = process.env.RES.split("x").map(Number);
+          const FPS = Number(process.env.FPS);
+          const CAPTIONS = process.env.CAPTIONS !== "false";
+          const OUT_DIR = `frames_shard_${SHARD}`;
+          fs.mkdirSync(OUT_DIR, { recursive: true });
+
+          const APP_DIR = path.resolve("app");
+          const MIME = {
+            ".html": "text/html", ".js": "application/javascript", ".glb": "model/gltf-binary",
+            ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".png": "image/png", ".jpg": "image/jpeg"
+          };
+          const server = http.createServer((req, res) => {
+            const rel = req.url === "/" ? "/index.html" : req.url.split("?")[0];
+            const fp = path.join(APP_DIR, rel);
+            if (!fs.existsSync(fp)) { res.writeHead(404); res.end(); return; }
+            res.writeHead(200, { "Content-Type": MIME[path.extname(fp)] || "application/octet-stream" });
+            fs.createReadStream(fp).pipe(res);
+          });
+          await new Promise(r => server.listen(0, "127.0.0.1", r));
+          const port = server.address().port;
+
+          const browser = await chromium.launch({
+            headless: true,
+            args: [
+              "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+              "--ignore-gpu-blocklist", "--no-sandbox"
+            ]
+          });
+          const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
+          await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: "domcontentloaded" });
+          await page.waitForFunction(() => window.V11RenderAPI && window.V11RenderAPI.ready === true, null, { timeout: 120000 });
+
+          const dur = await page.evaluate(() => window.V11RenderAPI.duration);
+          const totalFrames = Math.ceil(dur * FPS);
+          const startF = Math.floor((SHARD * totalFrames) / TOTAL_SHARDS);
+          const endF = Math.floor(((SHARD + 1) * totalFrames) / TOTAL_SHARDS) - 1;
+          console.log(`[Shard ${SHARD}/${TOTAL_SHARDS}] Rendering frames ${startF}..${endF} of ${totalFrames} (${dur}s @ ${FPS}fps)`);
+
+          for (let f = startF; f <= endF; f++) {
+            const t = f / FPS;
+            const b64 = await page.evaluate(
+              ({ t, WIDTH, HEIGHT, CAPTIONS }) => window.V11RenderAPI.renderFrameAt(t, WIDTH, HEIGHT, CAPTIONS),
+              { t, WIDTH, HEIGHT, CAPTIONS }
+            );
+            fs.writeFileSync(path.join(OUT_DIR, `f_${String(f).padStart(5, "0")}.png`), Buffer.from(b64, "base64"));
+            if ((f - startF) % 15 === 0) console.log(`  Shard ${SHARD}: frame ${f}/${endF}`);
+          }
+
+          await browser.close();
+          server.close();
+          EOF
+          SHARD=${{ matrix.shard }} RES=${{ inputs.resolution }} FPS=${{ inputs.fps }} CAPTIONS=${{ inputs.captions }} node shard_capture.mjs
+
+      - name: Upload Shard Frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: v11-shard-${{ matrix.shard }}
+          path: v11_work/frames_shard_${{ matrix.shard }}/*.png
+
+  assemble-mp4:
+    needs: render-shards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip Audio Track
+        run: |
+          mkdir -p v11_work
+          unzip -q "${{ inputs.zip_file }}" "app/audio/*" -d v11_work
+
+      - name: Download All 16 Frame Shards
+        uses: actions/download-artifact@v4
+        with:
+          path: all_shards
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Assemble Full 41.94s Smooth 1080p H.264 + AAC MP4
+        run: |
+          mkdir -p merged_frames
+          find all_shards -name "f_*.png" -exec mv {} merged_frames/ \;
+          echo "Total frames assembled: $(ls merged_frames/f_*.png | wc -l)"
+          ffmpeg -y \
+            -framerate ${{ inputs.fps }} \
+            -i merged_frames/f_%05d.png \
+            -i v11_work/app/audio/v8_mix.m4a \
+            -map 0:v:0 -map 1:a:0 \
+            -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p \
+            -c:a copy -movflags +faststart -shortest \
+            gold_threads_v11_${{ inputs.resolution }}_${{ inputs.fps }}fps.mp4
+          ls -lh gold_threads_v11_*.mp4
+
+      - name: Upload Finished Smooth 1080p MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: gold-threads-v11-smooth-1080p-mp4
+          path: gold_threads_v11_*.mp4
