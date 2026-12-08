@@ -1,3 +1,5 @@
+- name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 name: Gold Threads 3D V11 — Unzip & Live-Record 1080p MP4 (API v11.0)
 
 on:
