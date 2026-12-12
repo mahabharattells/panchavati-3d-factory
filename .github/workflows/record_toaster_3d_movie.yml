@@ -1,0 +1,118 @@
+name: Record Always Animate 3D Movie (20 Parallel CPUs)
+
+on:
+  workflow_dispatch:
+    inputs:
+      fps:
+        description: 'Recording FPS (30 recommended for smooth 1080p)'
+        required: false
+        default: '30'
+
+jobs:
+  record:
+    name: Record Shard ${{ matrix.shard }} / 20
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack project zip if uploaded as archive
+        run: |
+          if [ -f "AlwaysAnimate_Toaster3D_GitHubRecorder.zip" ] && [ ! -f "record_segment.mjs" ]; then
+            unzip -o AlwaysAnimate_Toaster3D_GitHubRecorder.zip
+          fi
+          ls -la
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Playwright & Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Record live 1080x1920 3D stream segment
+        run: |
+          SHARD_PAD=$(printf "%02d" ${{ matrix.shard }})
+          FPS_VAL="${{ github.event.inputs.fps || '30' }}"
+          node record_segment.mjs \
+            --shard ${{ matrix.shard }} \
+            --total 20 \
+            --duration 76.78 \
+            --fps "$FPS_VAL" \
+            --out "segments/segment_${SHARD_PAD}.webm"
+          ls -lh "segments/segment_${SHARD_PAD}.webm"
+
+      - name: Upload recorded segment
+        uses: actions/upload-artifact@v4
+        with:
+          name: segment-${{ matrix.shard }}
+          path: segments/segment_*.webm
+          retention-days: 1
+
+  merge:
+    name: Merge 20 Streams + Gemini TTS Narration into 1080p MP4
+    needs: record
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack project zip if uploaded as archive
+        run: |
+          if [ -f "AlwaysAnimate_Toaster3D_GitHubRecorder.zip" ] && [ ! -f "audio/narration.mp3" ]; then
+            unzip -o AlwaysAnimate_Toaster3D_GitHubRecorder.zip
+          fi
+
+      - name: Download all 20 recorded segments
+        uses: actions/download-artifact@v4
+        with:
+          pattern: segment-*
+          path: segments
+          merge-multiple: true
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Normalize, Concatenate & Mux Gemini TTS Narration (1080x1920 Full HD)
+        run: |
+          set -e
+          mkdir -p normalized
+          rm -f concat_list.txt
+          for i in $(seq -w 0 19); do
+            IN="segments/segment_${i}.webm"
+            OUT="normalized/seg_${i}.mp4"
+            echo "Normalizing $IN -> $OUT"
+            ffmpeg -y -fflags +genpts -i "$IN" \
+              -vf "scale=1080:1920:flags=lanczos,fps=30,format=yuv420p" \
+              -c:v libx264 -preset fast -crf 16 -an \
+              "$OUT"
+            echo "file '$PWD/$OUT'" >> concat_list.txt
+          done
+
+          ffmpeg -y -f concat -safe 0 -i concat_list.txt \
+            -i audio/narration.mp3 \
+            -c:v copy -c:a aac -b:a 192k \
+            -movflags +faststart \
+            -shortest \
+            AlwaysAnimate_Toaster_1080p_FullHD.mp4
+
+          ls -lh AlwaysAnimate_Toaster_1080p_FullHD.mp4
+
+      - name: Upload Final 1080p Full HD MP4 Video
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlwaysAnimate_Toaster_1080p_FullHD
+          path: AlwaysAnimate_Toaster_1080p_FullHD.mp4
+          retention-days: 14
