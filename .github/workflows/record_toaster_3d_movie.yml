@@ -85,17 +85,31 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
 
-      - name: Normalize, Concatenate & Mux Gemini TTS Narration (1080x1920 Full HD)
+      - name: Normalize, Time-Lock, Concatenate & Mux Gemini TTS Narration (1080x1920 Full HD)
         run: |
           set -e
+          FPS_VAL="${{ github.event.inputs.fps || '30' }}"
+          TARGET_SEG_DUR="3.839"
           mkdir -p normalized
           rm -f concat_list.txt
+
           for i in $(seq -w 0 19); do
             IN="segments/segment_${i}.webm"
             OUT="normalized/seg_${i}.mp4"
-            echo "Normalizing $IN -> $OUT"
-            ffmpeg -y -fflags +genpts -i "$IN" \
-              -vf "scale=1080:1920:flags=lanczos,fps=30,format=yuv420p" \
+            echo "=== Processing $IN ==="
+            ls -lh "$IN"
+
+            # Remux first to write clean container duration metadata for MediaRecorder WebM streams
+            CLEAN="normalized/clean_${i}.webm"
+            ffmpeg -y -fflags +genpts -i "$IN" -c copy "$CLEAN"
+
+            SRC_DUR=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$CLEAN" || echo "$TARGET_SEG_DUR")
+            PTS_FACTOR=$(python3 -c "import sys; s=float(sys.argv[1]) if sys.argv[1].replace('.','',1).isdigit() else 0.0; t=float(sys.argv[2]); print(f'{t/s:.6f}' if s>0.1 else '1.000000')" "$SRC_DUR" "$TARGET_SEG_DUR")
+            echo "Shard $i: src_dur=${SRC_DUR}s -> target=${TARGET_SEG_DUR}s (pts_factor=${PTS_FACTOR})"
+
+            ffmpeg -y -i "$CLEAN" \
+              -vf "setpts=${PTS_FACTOR}*PTS,scale=1080:1920:flags=lanczos,fps=${FPS_VAL},format=yuv420p" \
+              -t "$TARGET_SEG_DUR" \
               -c:v libx264 -preset fast -crf 16 -an \
               "$OUT"
             echo "file '$PWD/$OUT'" >> concat_list.txt
